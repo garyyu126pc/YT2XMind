@@ -8,6 +8,7 @@ import os
 import sys
 from datetime import datetime
 from dotenv import load_dotenv
+import argparse
 
 # --- GLOBAL CONFIGURATION ---
 load_dotenv()
@@ -15,14 +16,14 @@ ASSETS_DIR = "./assets"
 TEMPLATE_FILE = os.path.join(ASSETS_DIR, "template.xmind")
 DATA_SOURCE = "input.json"
 
-# Google Drive / Cloud Paths
-GDRIVE_BASE = os.environ.get("YT2XMIND_GDRIVE_PATH")
+# Default output directory
+DEFAULT_OUTPUT_DIR = os.environ.get("YT2XMIND_OUTPUT_PATH")
 
-if GDRIVE_BASE:
-    print(f"Using Google Drive path from environment variable: {GDRIVE_BASE}")
+if DEFAULT_OUTPUT_DIR:
+    print(f"Using default output directory from environment variable: {DEFAULT_OUTPUT_DIR}")
 else:
-    GDRIVE_BASE = "."
-    print(f"YT2XMIND_GDRIVE_PATH environment variable not set. Using current directory: {os.getcwd()}")
+    DEFAULT_OUTPUT_DIR = "."
+    print(f"YT2XMIND_OUTPUT_PATH environment variable not set. Using current directory: {os.getcwd()}")
 
 # --- 1. Utilities ---
 def generate_uuid():
@@ -71,7 +72,11 @@ def create_youtube_node(video_id):
 
 # --- 4. XMind Injection ---
 def update_xmind_with_nodes(source_template, output_path, video_ids):
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    # Ensure the output directory exists
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+
     shutil.copy2(source_template, output_path)
     
     new_nodes = [create_youtube_node(v_id) for v_id in video_ids]
@@ -96,56 +101,81 @@ def update_xmind_with_nodes(source_template, output_path, video_ids):
     print(f"\n✅ Success! Mind map created: {output_path}")
 
 # --- 5. Main Execution ---
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description="Generate an XMind mind map from a list of YouTube video IDs.")
+    parser.add_argument("-i", "--input", default=DATA_SOURCE, help=f"Path to the input JSON file. Defaults to '{DATA_SOURCE}'.")
+    parser.add_argument("-o", "--output", help="Path to the output XMind file. Can be a full path or a filename. If not provided, you will be prompted.")
+    args = parser.parse_args()
+
     print(f"--- YT2XMind Generator ---")
-    
-    # Resolve Paths
-    full_drive_path = os.path.expanduser(GDRIVE_BASE)
-    current_time = get_timestamp()
-    default_filename = f"videoattached_{current_time}.xmind"
-    default_full_output = os.path.join(full_drive_path, default_filename)
-    
-    # Load IDs
+
+    # Load IDs from the specified input file or manual entry
     video_list = []
-    if os.path.exists(DATA_SOURCE):
-        print(f"📂 Reading from {DATA_SOURCE}...")
+    input_source = args.input
+    if os.path.exists(input_source):
+        print(f"📂 Reading from {input_source}...")
         try:
-            with open(DATA_SOURCE, "r") as f:
+            with open(input_source, "r") as f:
                 content = f.read().strip()
-                if not content:  # Handle totally empty file
-                    print(f"❌ Error: {DATA_SOURCE} is empty.")
+                if not content:
+                    print(f"❌ Error: {input_source} is empty.")
                     sys.exit(1)
                 video_list = json.loads(content)
         except json.JSONDecodeError:
-            print(f"❌ Error: {DATA_SOURCE} contains invalid JSON.")
+            print(f"❌ Error: {input_source} contains invalid JSON.")
             sys.exit(1)
     else:
-        user_input = input("input.json not found. Enter IDs manually: ").strip()
+        user_input = input(f"Input file '{input_source}' not found. Enter IDs manually (comma-separated or JSON array): ").strip()
         if not user_input:
             print("❌ Error: No input provided. Terminating.")
             sys.exit(1)
-        video_list = json.loads(user_input) if user_input.startswith("[") else user_input.split(",")
-
-    # Termination check for empty array/list
+        try:
+            if user_input.startswith("["):
+                video_list = json.loads(user_input)
+            else:
+                video_list = [id.strip() for id in user_input.split(",")]
+        except json.JSONDecodeError:
+            print("❌ Error: Invalid JSON or comma-separated list provided.")
+            sys.exit(1)
+            
     if not video_list:
-        print("❌ Error: Video ID list is empty. Nothing to process. Terminating.")
+        print("❌ Error: Video ID list is empty. Nothing to process.")
         sys.exit(1)
 
-    # Handle Output Path
-    print(f"\nDefault Google Drive path: {full_drive_path}")
-    user_path = input(f"Enter filename (Press Enter for '{default_filename}'): ").strip()
-    
-    output_file = default_full_output if not user_path else (
-        os.path.expanduser(user_path) if ("/" in user_path or "\\" in user_path) 
-        else os.path.join(full_drive_path, user_path)
-    )
+    # Determine the final output path
+    output_file = ""
+    if args.output:
+        # If --output is provided, use it directly
+        output_file = os.path.expanduser(args.output)
+    else:
+        # Otherwise, enter interactive mode
+        output_dir = os.path.expanduser(DEFAULT_OUTPUT_DIR)
+        current_time = get_timestamp()
+        default_filename = f"videoattached_{current_time}.xmind"
+        
+        print(f"\nDefault output directory: {output_dir}")
+        user_path = input(f"Enter output filename (or a full path). Press Enter for '{default_filename}': ").strip()
+        
+        if user_path:
+            # If user entered a path, check if it's absolute. If not, join with the default dir.
+            if os.path.isabs(user_path) or user_path.startswith('./') or user_path.startswith('../'):
+                output_file = os.path.expanduser(user_path)
+            else:
+                output_file = os.path.join(output_dir, user_path)
+        else:
+            # If user just pressed Enter, use the default filename in the default dir
+            output_file = os.path.join(output_dir, default_filename)
 
+    # Ensure the filename ends with .xmind
     if not output_file.lower().endswith(".xmind"):
         output_file += ".xmind"
     
-    # Final Template Check
+    # Check for the template file and proceed
     if os.path.exists(TEMPLATE_FILE):
         update_xmind_with_nodes(TEMPLATE_FILE, output_file, video_list)
     else:
         print(f"❌ Error: Template file not found at {TEMPLATE_FILE}")
         sys.exit(1)
+
+if __name__ == "__main__":
+    main()
