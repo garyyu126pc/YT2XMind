@@ -7,8 +7,10 @@ import shutil
 import os
 import sys
 from datetime import datetime
+from dotenv import load_dotenv
 
 # --- GLOBAL CONFIGURATION ---
+load_dotenv()
 ASSETS_DIR = "./assets"
 TEMPLATE_FILE = os.path.join(ASSETS_DIR, "template.xmind")
 DATA_SOURCE = "input.json"
